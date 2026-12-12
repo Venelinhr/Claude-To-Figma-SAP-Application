@@ -1,0 +1,223 @@
+<style>
+  :root { --ok:#16a34a; --warn:#ca8a04; --bad:#dc2626; --busy:#2563eb; --idle:#9ca3af; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:14px; font:12px/1.45 Inter, system-ui, sans-serif; color:var(--figma-color-text,#111); background:var(--figma-color-bg,#fff); }
+  h1 { font-size:12px; margin:0 0 10px; font-weight:600; letter-spacing:.02em; color:var(--figma-color-text-secondary,#666); }
+  .status { display:flex; gap:10px; align-items:center; padding:10px; border-radius:8px; border:1px solid var(--figma-color-border,#ddd); }
+  .light { width:16px; height:16px; border-radius:50%; flex:none; background:var(--idle); }
+  .light.on { background:var(--ok); } .light.unpaired { background:var(--warn); } .light.off { background:var(--bad); }
+  .light.working { background:var(--busy); animation:pulse 1s infinite; } .light.restarting { background:var(--idle); animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  .title { font-size:13px; font-weight:600; } .sub { color:var(--figma-color-text-secondary,#666); font-size:11px; word-break:break-all; }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  button { font:inherit; padding:6px 10px; border-radius:6px; border:1px solid var(--figma-color-border,#ccc); background:var(--figma-color-bg-secondary,#f3f3f3); color:inherit; cursor:pointer; }
+  button.primary { background:#0d99ff; border-color:#0d99ff; color:#fff; } button.danger { color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  button.plus { width:52px; height:52px; border-radius:50%; flex:none; font-size:28px; line-height:1; font-weight:300; background:#0d99ff; border-color:#0d99ff; color:#fff; box-shadow:0 2px 6px rgba(13,153,255,.35); }
+  button.plus:hover { background:#0b84d9; }
+  .cmd { display:flex; gap:6px; margin-top:10px; } .cmd code { flex:1; padding:6px 8px; border-radius:6px; background:var(--figma-color-bg-secondary,#f3f3f3); font:11px ui-monospace, Menlo, monospace; user-select:all; }
+  input { font:inherit; padding:6px 8px; width:110px; border-radius:6px; border:1px solid var(--figma-color-border,#ccc); background:var(--figma-color-bg,#fff); color:inherit; letter-spacing:.2em; }
+  .err { color:var(--bad); margin-top:8px; } .note { color:var(--figma-color-text-secondary,#666); margin-top:8px; font-size:11px; }
+  .log { margin-top:12px; border-top:1px solid var(--figma-color-border,#ddd); padding-top:8px; }
+  body.mini-body { padding:0; background:transparent; }
+  .mini { width:100%; height:100%; border:none; border-radius:14px; background:var(--figma-color-bg,#fff); display:grid; place-items:center; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.15); }
+  .dot { width:20px; height:20px; border-radius:50%; }
+  .collapse { float:right; border:none; background:transparent; color:var(--figma-color-text-secondary,#666); font-size:16px; padding:0 4px; cursor:pointer; }
+  .log div { display:flex; gap:6px; font-size:11px; color:var(--figma-color-text-secondary,#666); } .log b { color:var(--ok); font-weight:600; } .log b.bad { color:var(--bad); }
+</style>
+<h1>FIGMA LINK</h1>
+<div id="app"></div>
+<script>
+(function () {
+  var app = document.getElementById('app');
+  var S = { state: 'off' }; var confirming = false; var copied = false;
+  function post(m) { parent.postMessage({ pluginMessage: m }, '*'); }
+  function h(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    for (var k in (attrs || {})) { if (k === 'class') e.className = attrs[k]; else if (k.indexOf('on') === 0) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
+    (kids || []).forEach(function (c) { if (c == null) return; e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function btn(label, cls, fn, dis) { var b = h('button', { class: cls || '', onclick: fn }, [label]); if (dis) b.disabled = true; return b; }
+  function copy(text) {
+    var t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+    document.body.removeChild(t); copied = true; render(); setTimeout(function () { copied = false; render(); }, 1500);
+  }
+  function ago(ms) { var s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + 's ago' : Math.round(s / 60) + ' min ago'; }
+
+  var MINI = true;
+  function dotColour(st) { return st === 'on' ? '#16a34a' : (st === 'off' ? '#dc2626' : '#ca8a04'); }
+  function render() {
+    document.body.className = MINI ? 'mini-body' : '';
+    if (MINI) {
+      app.replaceChildren(h('button', { class: 'mini', title: 'Figma Link: click to open', onclick: function () { MINI = false; post({ type: 'expand' }); render(); } }, [h('span', { class: 'dot', style: 'background:' + dotColour(S.state) }, [])]));
+      return;
+    }
+    var st = S.state, hl = S.health, plug = hl && hl.plugin;
+    var title, sub, extra = [];
+    if (st === 'on') {
+      title = 'ON — connected';
+      sub = 'Connected to: ' + (plug && plug.name ? plug.name : 'this file') + ' · works in any file' + (S.evalOk ? ' · script mode OK' : ' · ops mode');
+      extra.push(h('div', { class: 'row' }, [btn('Restart bridge', '', function () { post({ type: 'restart' }); }), btn('Disconnect', '', function () { post({ type: 'disconnect' }); })]));
+    } else if (st === 'working') {
+      var j = S.job || {};
+      title = 'Working…'; sub = (j.kind || 'job') + (j.ops ? ' · ' + j.ops + ' ops' : '') + ' · from ' + (j.agent || 'agent');
+      if (!confirming) extra.push(h('div', { class: 'row' }, [btn('Stop job', 'danger', function () { post({ type: 'stop-job' }); }), btn('Restart bridge', '', function () { confirming = true; render(); })]));
+      else extra.push(h('div', { class: 'row' }, [h('span', {}, ['Stop job and restart?']), btn('Yes', 'danger', function () { confirming = false; post({ type: 'restart' }); }), btn('No', '', function () { confirming = false; render(); })]));
+    } else if (st === 'unpaired') {
+      title = 'Bridge ON — not paired'; sub = 'port ' + S.port;
+      if (S.pairStep !== 'code') extra.push(h('div', { class: 'row' }, [btn('Connect', 'primary', function () { post({ type: 'connect' }); })]));
+      else {
+        var inp = h('input', { maxlength: '6', inputmode: 'numeric', placeholder: '000000', id: 'code' });
+        inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') post({ type: 'code', code: inp.value }); });
+        extra.push(h('div', { class: 'row' }, [inp, btn('Pair', 'primary', function () { post({ type: 'code', code: inp.value }); })]));
+        extra.push(h('div', { class: 'note' }, ['The code is printed in the Terminal where figlink runs. Or run: figlink pair-code']));
+        setTimeout(function () { var i = document.getElementById('code'); if (i) i.focus(); }, 0);
+      }
+    } else if (st === 'restarting') {
+      title = 'Restarting…'; sub = 'waiting for the bridge (up to 10 s)';
+    } else {
+      title = 'OFF — bridge not running';
+      sub = S.restartFail ? 'Restart failed. Run this in Terminal:' : 'Run this in Terminal:';
+      var cmd = S.restartFail ? 'figlink restart' : 'figlink start';
+      extra.push(h('div', { class: 'cmd' }, [h('code', {}, [cmd]), btn(copied ? 'Copied ✓' : 'Copy', '', function () { copy(cmd); })]));
+      extra.push(h('div', { class: 'note' }, ['Always on (recommended): figlink install']));
+      extra.push(h('div', { class: 'row' }, [btn('Retry', '', function () { post({ type: 'retry' }); })]));
+    }
+    var kids = [h('button', { class: 'collapse', title: 'Minimise', onclick: function () { MINI = true; post({ type: 'collapse' }); render(); } }, ['–']), h('div', { class: 'status' }, [h('div', { class: 'light ' + st }), h('div', {}, [h('div', { class: 'title' }, [title]), h('div', { class: 'sub' }, [sub])])])];
+    extra.forEach(function (x) { kids.push(x); });
+    if (S.error) kids.push(h('div', { class: 'err' }, [S.error]));
+    // ── wired library ──
+    var lib = h('div', { class: 'log' }, [h('div', { class: 'title' }, ['Library'])]);
+    var linkIn = h('input', { id: 'liburl', placeholder: 'paste link to an instance', style: 'width:200px;letter-spacing:0' });
+    var autoRow = h('label', { style: 'display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer' }, [
+      (function () { var c = h('input', { type: 'checkbox', id: 'auto' }); c.checked = !!S.auto; c.addEventListener('change', function () { post({ type: 'lib-auto', on: c.checked, tag: tagIn.value }); }); return c; })(),
+      'Auto-add the components I select (uses the library name above)'
+    ]);
+    var knownLibs = [];
+    (S.library || []).forEach(function (it) { var k = it.lib || 'default'; if (knownLibs.indexOf(k) < 0) knownLibs.push(k); });
+    var tagIn = h('input', { id: 'libtag', list: 'libnames', placeholder: 'Type a name or pick one, e.g. SAP Web UI Kit', value: S.libTag || '', style: 'width:100%;letter-spacing:0;margin-bottom:8px' });
+    var dl = h('datalist', { id: 'libnames' }, knownLibs.map(function (k) { return h('option', { value: k }, []); }));
+    tagIn.addEventListener('input', function () { S.libTag = tagIn.value; });
+    lib.appendChild(tagIn); lib.appendChild(dl);
+    var plus = h('button', { class: 'plus', title: 'Attach the selected library component', onclick: function () { post({ type: 'lib-add-selection', tag: tagIn.value }); } }, ['+']);
+    lib.appendChild(h('div', { class: 'row', style: 'align-items:center' }, [
+      plus,
+      h('div', { class: 'note', style: 'margin:0;flex:1' }, ['Select an instance of a library component, then click + to attach it.'])
+    ]));
+    lib.appendChild(h('div', { class: 'row' }, [
+      linkIn,
+      btn('Add link', '', function () { post({ type: 'lib-add-link', url: linkIn.value, tag: tagIn.value }); })
+    ]));
+    var byLib = {};
+    (S.library || []).forEach(function (it) { var k = it.lib || 'default'; byLib[k] = (byLib[k] || 0) + 1; });
+    Object.keys(byLib).forEach(function (k) {
+      lib.appendChild(h('div', { class: 'row', style: 'align-items:center' }, [
+        h('span', { style: 'flex:1' }, [h('b', {}, [k]), ' loaded · ' + byLib[k] + ' components']),
+        (function () { var x = btn('×', '', function () { post({ type: 'lib-remove-library', lib: k }); }); x.style.color = '#8a8f98'; x.style.padding = '0 6px'; x.style.border = 'none'; x.style.background = 'transparent'; return x; })()
+      ]));
+    });
+    if (!Object.keys(byLib).length) lib.appendChild(h('div', { class: 'note' }, ['No library loaded yet.']));
+    if (S.loading) lib.appendChild(h('div', { class: 'row' }, [btn('Stop loading', 'danger', function () { post({ type: 'lib-stop' }); })]));
+    lib.appendChild(h('div', { class: 'row' }, [btn('Load all from libraries (variables + components)', 'primary', function () { S.libMsg = 'Loading all…'; post({ type: 'lib-load-all', tag: tagIn.value }); })]));
+    lib.appendChild(autoRow);
+    if (S.libMsg) lib.appendChild(h('div', { class: 'note' }, [S.libMsg]));
+    kids.push(lib);
+    if (S.log && S.log.length) {
+      var log = h('div', { class: 'log' }, []);
+      S.log.forEach(function (l) { log.appendChild(h('div', {}, [h('b', { class: l.ok ? '' : 'bad' }, [l.ok ? 'ok' : 'error']), l.kind + ' · ' + l.agent + ' · ' + l.ms + 'ms · ' + ago(l.t) + (l.error ? ' · ' + l.error : '')])); });
+      kids.push(log);
+    }
+    app.replaceChildren.apply(app, kids);
+  }
+
+  // ── script layer: run use_figma-style JS here, forward each Figma call to the main thread ──
+  var HID = Symbol('handle'); var MIXED = 'MIXED';
+  var waiting = {}; var rid = 0; var inflight = []; var setErrors = [];
+  function rpc(m) {
+    return new Promise(function (res, rej) { var id = ++rid; waiting[id] = { res: res, rej: rej }; m.type = 'rpc'; m.id = id; post(m); });
+  }
+  function enc(v) {
+    if (v && typeof v === 'object' || typeof v === 'function') { if (v[HID]) return { __h: v[HID] }; }
+    if (Array.isArray(v)) return v.map(enc);
+    if (v && typeof v === 'object') { var o = {}; Object.keys(v).forEach(function (k) { o[k] = enc(v[k]); }); return o; }
+    return v;
+  }
+  function b64ToU8(b) { var s = atob(b), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function dec(v) {
+    if (v && typeof v === 'object') {
+      if (v.__h) return handle(v.__h);
+      if (v.__mixed) return MIXED; if (v.__bytes) return b64ToU8(v.__bytes);
+      if (Array.isArray(v)) return v.map(dec);
+      var o = {}; Object.keys(v).forEach(function (k) { o[k] = dec(v[k]); }); return o;
+    }
+    return v;
+  }
+  // handle(id): an object living in Figma. Reading a property gives something you can `await`; calling it calls Figma.
+  function handle(ref) {
+    return new Proxy({}, {
+      get: function (_, p) { if (p === HID) return ref; if (p === 'then' || typeof p === 'symbol') return undefined; return prop(ref, [p]); },
+      set: function (_, p, value) { var pr = rpc({ op: 'set', ref: ref, path: [p], value: enc(value) }).catch(function (e) { setErrors.push(String(e.message || e)); }); inflight.push(pr); return true; },
+    });
+  }
+  function prop(ref, path) {
+    return new Proxy(function () {}, {
+      get: function (_, p) {
+        if (p === HID) return undefined;
+        if (p === 'then') return function (ok, fail) { return rpc({ op: 'get', ref: ref, path: path }).then(dec).then(ok, fail); };
+        if (typeof p === 'symbol') return undefined;
+        return prop(ref, path.concat([p]));
+      },
+      apply: function (_, __, args) { return rpc({ op: 'call', ref: ref, path: path, args: enc(args) }).then(dec); },
+      set: function (_, p, value) { var pr = rpc({ op: 'set', ref: ref, path: path.concat([p]), value: enc(value) }).catch(function (e) { setErrors.push(String(e.message || e)); }); inflight.push(pr); return true; },
+    });
+  }
+  async function plain(v, depth) {
+    if (v && (typeof v === 'object' || typeof v === 'function') && v[HID]) { return { id: await v.id, name: await v.name, type: await v.type }; }
+    if (depth <= 0 || v == null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) { var a = []; for (var i = 0; i < v.length; i++) a.push(await plain(v[i], depth - 1)); return a; }
+    var o = {}; for (var k in v) o[k] = await plain(v[k], depth - 1); return o;
+  }
+  async function runScript(jobId, code) {
+    var logs = []; inflight = []; setErrors = [];
+    var fake = { log: function () { logs.push(Array.prototype.slice.call(arguments).map(String).join(' ')); } };
+    fake.warn = fake.error = fake.info = fake.log;
+    try {
+      var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      var fn = new AsyncFunction('figma', 'console', code);
+      var value = await fn(handle('figma'), fake);
+      await Promise.all(inflight);
+      if (setErrors.length) throw new Error(setErrors[0]);
+      post({ type: 'script-done', jobId: jobId, ok: true, value: await plain(value, 4), logs: logs });
+    } catch (e) {
+      try { await Promise.all(inflight); } catch (x) { /* ignore */ }
+      post({ type: 'script-done', jobId: jobId, ok: false, error: String(e && e.message || e), logs: logs });
+    }
+  }
+
+  window.onmessage = function (e) {
+    var m = e.data && e.data.pluginMessage; if (!m) return;
+    if (m.type === 'state') {
+      var keep = S.libTag;
+      S = Object.assign({}, S, m); if (S.state !== 'working') confirming = false;
+      if (S.state !== 'unpaired') S.pairStep = null;
+      // redraw only when something visible changed; the 2-second heartbeat must not wipe the text box while you type
+      var sig = JSON.stringify([S.state, S.port, S.job, S.pairStep, S.error, S.restartFail, S.log, S.library, S.libMsg, S.auto, S.loading, S.health && S.health.plugin && S.health.plugin.name, S.health && S.health.busy]);
+      if (sig !== lastSig) { lastSig = sig; render(); }
+      S.libTag = keep;
+    } else if (m.type === 'rpc-result') {
+      var w = waiting[m.id]; delete waiting[m.id]; if (!w) return;
+      if (m.ok) w.res(m.value); else w.rej(new Error(m.error));
+    } else if (m.type === 'script') runScript(m.jobId, m.code);
+  };
+
+  var lastSig = null;
+  var evalOk = false;
+  try { evalOk = new Function('return 1')() === 1; } catch (e) { evalOk = false; }
+  S.evalOk = evalOk;
+  post({ type: 'caps', eval: evalOk });
+  render();
+  post({ type: 'ready' });
+})();
+</script>

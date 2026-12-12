@@ -1,0 +1,38 @@
+{
+  "name": "Figma Link",
+  "id": "figma-link-bridge-dev",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": [
+    "figma"
+  ],
+  "documentAccess": "dynamic-page",
+  "enablePrivatePluginApi": true,
+  "networkAccess": {
+    "allowedDomains": [
+      "none"
+    ],
+    "devAllowedDomains": [
+      "http://localhost:41790",
+      "http://localhost:41791",
+      "http://localhost:41792",
+      "http://localhost:41793",
+      "http://localhost:41794",
+      "http://localhost:41795",
+      "http://localhost:41796",
+      "http://localhost:41797",
+      "http://localhost:41798",
+      "http://localhost:41799"
+    ]
+  },
+  "relaunchButtons": [
+    {
+      "command": "open",
+      "name": "Figma Link"
+    }
+  ],
+  "permissions": [
+    "teamlibrary"
+  ]
+}
