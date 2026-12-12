@@ -1,0 +1,13 @@
+{
+  "name": "figma-link",
+  "version": "0.1.0",
+  "description": "Claude Code / Codex ⇄ Figma over a local port. A small bridge + a Figma plugin that runs JSON ops. No API key, no MCP.",
+  "bin": { "figlink": "bin/figlink.js" },
+  "scripts": {
+    "start": "node bin/figlink.js start",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=18" },
+  "files": ["bin", "lib", "plugin", "AGENTS.md", "README.md"],
+  "license": "MIT"
+}
